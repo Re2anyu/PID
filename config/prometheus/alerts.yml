@@ -1,0 +1,14 @@
+groups:
+  - name: pipeline
+    rules:
+      - alert: PipelineRunNotComplete
+        expr: pipeline_last_run_status{status!="COMPLETE"} == 1
+        for: 1m
+        annotations: {summary: "Run terakhir berstatus {{ $labels.status }}"}
+      - alert: PipelineStale
+        expr: time() - pipeline_last_run_finished_timestamp > 1800
+        for: 5m
+        annotations: {summary: "Tidak ada run selesai dalam 30 menit"}
+      - alert: DatabaseDown
+        expr: pipeline_db_up == 0
+        for: 1m

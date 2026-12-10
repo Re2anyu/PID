@@ -1,0 +1,16 @@
+{
+  "description": "Dataset sintesis 7 baris dalam 2 halaman (golden dataset). Hitung manual: docs/manual_calc.md",
+  "pages": [
+    {"page": 1, "has_more": true, "next_page": 2, "data": [
+      {"event_id": "e1", "device_id": "D1", "recorded_at": "2026-12-01T08:00:00+07:00", "temperature_c": 26.0},
+      {"event_id": "e2", "device_id": "D2", "recorded_at": "2026-12-01T08:01:00+07:00", "temperature_c": 28.0},
+      {"event_id": "e3", "device_id": "D3", "recorded_at": "2026-12-01T08:02:00+07:00", "temperature_c": 22.5},
+      {"event_id": "e1", "device_id": "D1", "recorded_at": "2026-12-01T08:00:00+07:00", "temperature_c": 26.0}
+    ]},
+    {"page": 2, "has_more": false, "next_page": null, "data": [
+      {"event_id": "e4", "device_id": "D3", "recorded_at": "2026-12-01T08:03:00+07:00", "temperature_c": 99.0},
+      {"event_id": "e5", "device_id": "D9", "recorded_at": "2026-12-01T08:04:00+07:00", "temperature_c": 24.0},
+      {"event_id": "e3", "device_id": "D3", "recorded_at": "2026-12-01T08:02:00+07:00", "temperature_c": 35.0}
+    ]}
+  ]
+}

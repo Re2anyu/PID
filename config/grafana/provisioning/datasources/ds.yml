@@ -1,0 +1,10 @@
+apiVersion: 1
+datasources:
+  - {name: Prometheus, uid: prom, type: prometheus, url: "http://prometheus:9090", isDefault: true}
+  - name: Postgres
+    uid: pg
+    type: postgres
+    url: postgres:5432
+    user: report_reader
+    secureJsonData: {password: "${READER_DB_PASSWORD}"}
+    jsonData: {database: monitoring, sslmode: disable}

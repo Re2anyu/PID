@@ -1,0 +1,104 @@
+# Seluruh port hanya dibuka ke 127.0.0.1. Salin .env.example -> .env dan ganti semua nilai sebelum `docker compose up`.
+x-app: &app
+  build: .
+  env_file: .env
+  restart: unless-stopped
+
+services:
+  postgres:
+    image: postgres:16
+    environment: {POSTGRES_DB: monitoring, POSTGRES_USER: admin, POSTGRES_PASSWORD: "${POSTGRES_PASSWORD}", ETL_DB_PASSWORD: "${ETL_DB_PASSWORD}", READER_DB_PASSWORD: "${READER_DB_PASSWORD}"}
+    volumes: [pgdata:/var/lib/postgresql/data, ./sql:/docker-entrypoint-initdb.d:ro]
+    healthcheck: {test: ["CMD-SHELL", "pg_isready -U admin -d monitoring"], interval: 5s, retries: 10}
+
+  mock-api:
+    <<: *app
+    command: uvicorn src.mock_api.app:app --host 0.0.0.0 --port 8001
+    ports: ["127.0.0.1:8001:8001"]
+
+  serving:
+    <<: *app
+    command: uvicorn src.serving.app:app --host 0.0.0.0 --port 8000
+    ports: ["127.0.0.1:8000:8000"]
+    depends_on: {postgres: {condition: service_healthy}}
+
+  kafka:
+    image: apache/kafka:3.7.0
+    environment:
+      KAFKA_NODE_ID: 1
+      KAFKA_PROCESS_ROLES: broker,controller
+      KAFKA_LISTENERS: PLAINTEXT://:9092,CONTROLLER://:9093
+      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://kafka:9092
+      KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: CONTROLLER:PLAINTEXT,PLAINTEXT:PLAINTEXT
+      KAFKA_CONTROLLER_QUORUM_VOTERS: 1@kafka:9093
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
+
+  producer:
+    <<: *app
+    command: python -m src.streaming.producer
+    depends_on: [kafka]
+    profiles: [stream]
+
+  spark-master:
+    build: {context: ., dockerfile: Dockerfile.spark}
+    command: /opt/spark/bin/spark-class org.apache.spark.deploy.master.Master
+    ports: ["127.0.0.1:8081:8080"]
+    profiles: [stream]
+
+  spark-worker:
+    build: {context: ., dockerfile: Dockerfile.spark}
+    command: /opt/spark/bin/spark-class org.apache.spark.deploy.worker.Worker spark://spark-master:7077
+    environment: {SPARK_WORKER_MEMORY: 1g, SPARK_WORKER_CORES: 2}
+    depends_on: [spark-master]
+    profiles: [stream]
+
+  spark-stream:
+    user: root   # volume checkpoint dimiliki root
+    build: {context: ., dockerfile: Dockerfile.spark}
+    env_file: .env
+    command: >
+      /opt/spark/bin/spark-submit --master spark://spark-master:7077
+      --packages org.apache.spark:spark-sql-kafka-0-10_2.12:3.5.1,org.postgresql:postgresql:42.7.3
+      --conf spark.jars.ivy=/tmp/.ivy --conf spark.driver.host=spark-stream
+      /app/src/streaming/spark_stream.py
+    volumes: [./src:/app/src:ro, checkpoints:/tmp/checkpoints]
+    depends_on: [spark-worker, kafka, postgres]
+    restart: unless-stopped
+    profiles: [stream]
+
+  airflow:
+    image: apache/airflow:2.9.3
+    env_file: .env
+    environment:
+      AIRFLOW__CORE__LOAD_EXAMPLES: "false"
+      AIRFLOW__CORE__FERNET_KEY: "${AIRFLOW_FERNET_KEY}"
+      PYTHONPATH: /opt/airflow/project
+      API_BASE_URL: http://mock-api:8001
+    command: >
+      bash -c "airflow db migrate &&
+      airflow users create --username admin --role Admin --firstname a --lastname b --email a@b.c --password \"$${AIRFLOW_ADMIN_PASSWORD}\" || true;
+      airflow scheduler & exec airflow webserver"
+    volumes: [./dags:/opt/airflow/dags:ro, ./src:/opt/airflow/project/src:ro]
+    ports: ["127.0.0.1:8080:8080"]
+    depends_on: {postgres: {condition: service_healthy}}
+
+  prometheus:
+    image: prom/prometheus:v2.53.0
+    volumes: [./config/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro, ./config/prometheus/alerts.yml:/etc/prometheus/alerts.yml:ro]
+    ports: ["127.0.0.1:9090:9090"]
+
+  grafana:
+    image: grafana/grafana:11.1.0
+    environment:
+      GF_SECURITY_ADMIN_PASSWORD: "${GRAFANA_ADMIN_PASSWORD}"
+      READER_DB_PASSWORD: "${READER_DB_PASSWORD}"
+    volumes:
+      - ./config/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./config/grafana/dashboards:/var/lib/grafana/dashboards:ro
+    ports: ["127.0.0.1:3000:3000"]
+    depends_on: [prometheus, postgres]
+
+volumes: {pgdata: {}, checkpoints: {}}
